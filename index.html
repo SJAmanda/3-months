@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>I Love you · 3 meses</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #inicio {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px;
+    background: #000; color: #fff; cursor: pointer; z-index: 2;
+    font-family: Georgia, "Times New Roman", serif; transition: opacity 1s;
+    -webkit-tap-highlight-color: transparent; user-select: none;
+  }
+  #inicio .c { font-size: 72px; color: #ff2a2a; animation: late 1.1s infinite;
+               text-shadow: 0 0 25px #ff1a1a; }
+  #inicio p { margin: 0; font-size: 20px; letter-spacing: 1px; opacity: .85; }
+  @keyframes late { 0%,100% { transform: scale(1) } 15% { transform: scale(1.18) } 30% { transform: scale(1.05) } 45% { transform: scale(1.14) } }
+</style>
+</head>
+<body>
+<div id="inicio"><div class="c">❤</div><p>Toca para abrir</p></div>
+<canvas id="lienzo"></canvas>
+<audio id="musica" src="cancion.mp3" preload="auto"></audio>
+
+<script>
+// ------------------------------------------------------------
+//  PERSONALIZA AQUÍ
+// ------------------------------------------------------------
+const TEXTO_CENTRAL = "I Love you";
+const TEXTO_MESES   = "3 meses";
+const PALABRAS      = ["I LOVE YOU", "love you", "I LOVE YOU", "I love you", "love you"];
+const PALABRAS_FONDO = ["love you", "3 meses", "love you", "I love you"];
+const ROJOS = ["rgb(255,40,30)", "rgb(255,70,50)", "rgb(230,25,25)", "rgb(255,95,70)", "rgb(200,20,20)"];
+
+const INICIO_CANCION = 53;   // 0:53
+const FIN_CANCION    = 73;   // 1:13
+const FADE_CANCION   = 2;    // segundos de desvanecido
+
+const T_CONTORNO = [1.0, 7.5];
+const T_RELLENO  = [7.0, 17.0];
+const T_TEXTO = 17.5, T_MESES = 19.0;
+// ------------------------------------------------------------
+
+const lienzo = document.getElementById("lienzo");
+const ctx = lienzo.getContext("2d");
+const musica = document.getElementById("musica");
+const inicio = document.getElementById("inicio");
+
+const corazon = t => [
+  16 * Math.sin(t) ** 3,
+  13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+];
+const suave = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+const azar = (a, b) => a + Math.random() * (b - a);
+const elegir = arr => arr[Math.floor(Math.random() * arr.length)];
+
+function latido(t) {
+  if (t < T_RELLENO[0]) return 1;
+  const f = (t * 1.15) % 1;
+  return 1 + 0.035 * (Math.exp(-((f - 0.08) ** 2) / 0.0025) + 0.6 * Math.exp(-((f - 0.30) ** 2) / 0.0025));
+}
+
+function sprite(texto, px, color, negrita = true) {
+  const c = document.createElement("canvas");
+  const g = c.getContext("2d");
+  const f = `${negrita ? "bold " : ""}${px}px Arial, Helvetica, sans-serif`;
+  g.font = f;
+  c.width = Math.ceil(g.measureText(texto).width) + 4;
+  c.height = Math.ceil(px * 1.3);
+  g.font = f; g.fillStyle = color; g.textBaseline = "middle";
+  g.fillText(texto, 2, c.height / 2);
+  return c;
+}
+
+function miniCorazon(tam) {
+  const c = document.createElement("canvas");
+  c.width = c.height = tam;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgb(255,60,70)";
+  g.beginPath();
+  for (let i = 0; i < 40; i++) {
+    const [x, y] = corazon(i / 40 * Math.PI * 2);
+    g.lineTo(tam / 2 + x * tam / 36, tam / 2 - y * tam / 36 - tam * 0.05);
+  }
+  g.fill();
+  return c;
+}
+
+let W, H, DPR, s, cx, cy, sprites, particulas, flotantes, capa, cctx, brillo, bctx;
+
+function construir() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.floor(innerWidth * DPR); H = Math.floor(innerHeight * DPR);
+  lienzo.width = W; lienzo.height = H;
+  s = Math.min(W, H) / 38;
+  cx = W / 2; cy = H / 2 + Math.min(W, H) * 0.02;
+
+  const base = s / 18;
+  sprites = [11, 13, 15, 17, 20].map(t => {
+    const lista = [];
+    for (const w of PALABRAS) for (const c of ROJOS) lista.push(sprite(w, Math.max(8, Math.round(t * base)), c));
+    return lista;
+  });
+  const palabra = hy => {
+    const tam = hy < -12 ? elegir([0, 0, 1]) : hy < -7 ? elegir([0, 1, 2]) : elegir([0, 1, 2, 3, 4]);
+    return elegir(sprites[tam]);
+  };
+  const particula = (hx, hy, nace) => {
+    const ang = azar(0, 6.28), d = azar(1.5, 4);
+    return { hx, hy, nace, img: palabra(hy), fase: azar(0, 6.28), vel: azar(2, 5),
+             dx: Math.cos(ang) * d, dy: Math.sin(ang) * d, brillo: azar(0.65, 1) };
+  };
+
+  particulas = [];
+  const n = 230;
+  for (let i = 0; i < n; i++) {
+    const u = i / n, [x, y] = corazon(-0.15 + u * Math.PI * 2), r = azar(0.93, 1.02);
+    particulas.push(particula(x * r, y * r, T_CONTORNO[0] + u * (T_CONTORNO[1] - T_CONTORNO[0]) + azar(-0.15, 0.15)));
+  }
+  const relleno = [];
+  for (let i = 0; i < 700; i++) {
+    const r = Math.sqrt(azar(0, 0.88)), [x, y] = corazon(azar(0, Math.PI * 2));
+    relleno.push([r, x * r, y * r + azar(-0.4, 0.4)]);
+  }
+  relleno.sort((a, b) => b[0] - a[0]);
+  relleno.forEach(([, x, y], i) => {
+    const u = i / relleno.length;
+    particulas.push(particula(x, y, T_RELLENO[0] + u * (T_RELLENO[1] - T_RELLENO[0]) + azar(-0.3, 0.3)));
+  });
+
+  flotantes = [];
+  for (let i = 0; i < 70; i++) {
+    const img = Math.random() < 0.7
+      ? sprite(elegir(PALABRAS_FONDO), Math.max(9, Math.round(14 * base)), "rgb(255,90,90)")
+      : miniCorazon(Math.round(azar(7, 13) * base) + 2);
+    flotantes.push({ x: azar(0, W), y: azar(0, H), vy: azar(8, 22) * base, img,
+                     alfa: azar(40, 110) / 255, fase: azar(0, 6.28) });
+  }
+
+  capa = document.createElement("canvas"); capa.width = W; capa.height = H; cctx = capa.getContext("2d");
+  brillo = document.createElement("canvas");
+  brillo.width = Math.max(1, W >> 3); brillo.height = Math.max(1, H >> 3); bctx = brillo.getContext("2d");
+}
+
+function textoBrillante(texto, px, y, a) {
+  if (a <= 0) return;
+  const esc = 0.9 + 0.1 * a;
+  ctx.save();
+  ctx.translate(cx, y); ctx.scale(esc, esc);
+  ctx.font = `bold ${px}px Georgia, "Times New Roman", serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.globalAlpha = a;
+  ctx.shadowColor = "rgba(255,30,40,1)";
+  ctx.shadowBlur = px * 0.7;
+  ctx.fillStyle = "#fff";
+  ctx.fillText(texto, 0, 0);
+  ctx.shadowBlur = px * 0.3;
+  ctx.fillText(texto, 0, 0);
+  ctx.restore();
+}
+
+function dibujar(t, dt) {
+  // capa de palabras
+  cctx.globalCompositeOperation = "source-over";
+  cctx.globalAlpha = 1;
+  cctx.fillStyle = "#000"; cctx.fillRect(0, 0, W, H);
+  cctx.globalCompositeOperation = "lighter";
+
+  const entrada = suave(t / 1.5);
+  for (const f of flotantes) {
+    f.y -= f.vy * dt;
+    if (f.y < -30) { f.y = H + 20; f.x = azar(0, W); }
+    cctx.globalAlpha = f.alfa * (0.6 + 0.4 * Math.sin(t * 1.5 + f.fase)) * entrada;
+    cctx.drawImage(f.img, f.x + Math.sin(t * 0.7 + f.fase) * 6, f.y);
+  }
+
+  const k = latido(t) * s;
+  const lleno = suave((t - T_RELLENO[0]) / (T_RELLENO[1] - T_RELLENO[0]));
+  for (const p of particulas) {
+    const edad = t - p.nace;
+    if (edad <= 0) continue;
+    const e = suave(edad / 0.6);
+    let a = e * (0.72 + 0.28 * Math.sin(t * p.vel + p.fase)) * p.brillo;
+    if (p.hx * p.hx + p.hy * p.hy < 40) a *= 1 - 0.25 * lleno;
+    cctx.globalAlpha = a;
+    const x = cx + p.hx * k + p.dx * (1 - e) * s + Math.sin(t * 2 + p.fase) * 0.6;
+    const y = cy - p.hy * k + p.dy * (1 - e) * s;
+    cctx.drawImage(p.img, x - p.img.width / 2, y - p.img.height / 2);
+  }
+
+  // fondo con resplandor rojo
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  const amb = suave((t - 2) / 10);
+  if (amb > 0) {
+    const r = Math.max(W, H) * 0.55;
+    const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    gr.addColorStop(0, `rgba(70,6,8,${amb})`); gr.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+  }
+
+  // palabras + brillo
+  ctx.globalCompositeOperation = "lighter";
+  ctx.drawImage(capa, 0, 0);
+  bctx.clearRect(0, 0, brillo.width, brillo.height);
+  bctx.drawImage(capa, 0, 0, brillo.width, brillo.height);
+  ctx.globalAlpha = 0.6;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(brillo, 0, 0, W, H);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+
+  // sombra para leer el texto
+  const sa = suave((t - T_TEXTO + 0.5) / 2);
+  if (sa > 0) {
+    ctx.save();
+    ctx.translate(cx, cy + 1.2 * s); ctx.scale(1, 10 / 26);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 13 * s);
+    g.addColorStop(0, `rgba(0,0,0,${0.6 * sa})`); g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g; ctx.fillRect(-13 * s, -13 * s, 26 * s, 26 * s);
+    ctx.restore();
+  }
+
+  const px = s * 3.3;
+  textoBrillante(TEXTO_CENTRAL, px, cy - 0.2 * s, suave((t - T_TEXTO) / 1.4));
+  textoBrillante(TEXTO_MESES, px * 0.78, cy + 3.0 * s, suave((t - T_MESES) / 1.4));
+
+  // entrada desde negro
+  const oscuro = 1 - suave(t / 1.0);
+  if (oscuro > 0) { ctx.globalAlpha = oscuro; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+}
+
+// ---------------- música ----------------
+let fadeIniciado = false;
+function controlarMusica() {
+  if (musica.paused) return;
+  const fin = FIN_CANCION - musica.currentTime;
+  if (fin <= 0) { musica.pause(); return; }
+  musica.volume = Math.max(0, Math.min(1, fin / FADE_CANCION));
+}
+
+// ---------------- bucle ----------------
+let t0 = null, ultimo = 0, corriendo = false;
+function cuadro(ahora) {
+  if (t0 === null) { t0 = ahora; ultimo = ahora; }
+  const t = (ahora - t0) / 1000;
+  const dt = Math.min(0.05, (ahora - ultimo) / 1000);
+  ultimo = ahora;
+  dibujar(t, dt);
+  controlarMusica();
+  requestAnimationFrame(cuadro);
+}
+
+function empezar() {
+  inicio.style.opacity = 0;
+  setTimeout(() => inicio.remove(), 1000);
+  musica.currentTime = INICIO_CANCION;
+  musica.volume = 1;
+  musica.play().catch(() => {});
+  if (!corriendo) { corriendo = true; t0 = null; requestAnimationFrame(cuadro); }
+}
+
+construir();
+inicio.addEventListener("click", empezar, { once: true });
+let espera;
+addEventListener("resize", () => { clearTimeout(espera); espera = setTimeout(construir, 200); });
+</script>
+</body>
+</html>
